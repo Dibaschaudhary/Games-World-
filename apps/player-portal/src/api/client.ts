@@ -46,6 +46,7 @@ export async function apiRequest<T>(path: string, options: RequestInit = {}): Pr
     return undefined as T;
   }
 
+  if (!(res.headers.get("content-type") || "").includes("json")) throw new ApiError(503, "API not available", "API_UNAVAILABLE");
   const payload = await res.json().catch(() => ({}));
   if (!res.ok) {
     const errObj = payload?.error;
