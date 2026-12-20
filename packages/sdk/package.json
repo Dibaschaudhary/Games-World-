@@ -1,0 +1,16 @@
+{
+  "name": "@gamesworld/sdk",
+  "version": "1.0.0",
+  "description": "Lightweight browser JavaScript SDK (games-world-sdk.js) for HTML5 games published on Games World.",
+  "main": "games-world-sdk.js",
+  "types": "games-world-sdk.d.ts",
+  "files": [
+    "games-world-sdk.js",
+    "games-world-sdk.d.ts",
+    "README.md"
+  ],
+  "scripts": {
+    "demo": "npx --yes serve . -l 3010"
+  },
+  "license": "MIT"
+}

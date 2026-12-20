@@ -1,0 +1,406 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no" />
+    <title>Pulse Catcher — Games World SDK Demo</title>
+    <style>
+      * {
+        box-sizing: border-box;
+        margin: 0;
+        padding: 0;
+      }
+      body {
+        font-family: system-ui, -apple-system, sans-serif;
+        background: #09090b;
+        color: #f4f4f5;
+        min-height: 100vh;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        padding: 16px;
+      }
+      .shell {
+        width: 100%;
+        max-width: 760px;
+        background: #18181b;
+        border: 1px solid #27272a;
+        border-radius: 16px;
+        overflow: hidden;
+      }
+      header {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        justify-content: space-between;
+        gap: 12px;
+        padding: 14px 18px;
+        border-bottom: 1px solid #27272a;
+        background: #09090b;
+      }
+      header h1 {
+        font-size: 15px;
+        font-weight: 700;
+      }
+      .stats {
+        display: flex;
+        gap: 16px;
+        font-size: 13px;
+        font-variant-numeric: tabular-nums;
+        color: #a1a1aa;
+      }
+      .stats strong {
+        color: #fafafa;
+      }
+      .canvas-wrap {
+        position: relative;
+        width: 100%;
+        aspect-ratio: 16 / 9;
+        background: #0f172a;
+        touch-action: manipulation;
+      }
+      canvas {
+        display: block;
+        width: 100%;
+        height: 100%;
+        cursor: crosshair;
+      }
+      .overlay {
+        position: absolute;
+        inset: 0;
+        background: rgba(9, 9, 11, 0.78);
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        gap: 12px;
+        padding: 20px;
+        text-align: center;
+      }
+      .overlay.hidden {
+        display: none;
+      }
+      .overlay h2 {
+        font-size: 24px;
+        font-weight: 800;
+      }
+      .overlay p {
+        font-size: 13px;
+        color: #cbd5e1;
+        max-width: 340px;
+      }
+      .btn-row {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 10px;
+        justify-content: center;
+      }
+      button {
+        border: 0;
+        border-radius: 10px;
+        padding: 10px 18px;
+        font-size: 13px;
+        font-weight: 600;
+        cursor: pointer;
+        transition: opacity 0.15s;
+      }
+      button:hover {
+        opacity: 0.9;
+      }
+      .btn-primary {
+        background: #4f46e5;
+        color: #fff;
+      }
+      .btn-secondary {
+        background: #27272a;
+        color: #f4f4f5;
+        border: 1px solid #3f3f46;
+      }
+      .panel {
+        display: grid;
+        grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+        gap: 14px;
+        padding: 16px 18px;
+        border-top: 1px solid #27272a;
+        font-size: 12px;
+      }
+      .card {
+        background: #09090b;
+        border: 1px solid #27272a;
+        border-radius: 10px;
+        padding: 12px;
+      }
+      .card h3 {
+        font-size: 12px;
+        font-weight: 700;
+        margin-bottom: 8px;
+        color: #e4e4e7;
+      }
+      ol.lb {
+        padding-left: 18px;
+        color: #d4d4d8;
+        line-height: 1.7;
+        font-variant-numeric: tabular-nums;
+      }
+      pre.log {
+        max-height: 110px;
+        overflow-y: auto;
+        font-family: ui-monospace, SFMono-Regular, monospace;
+        font-size: 11px;
+        color: #93c5fd;
+        white-space: pre-wrap;
+        line-height: 1.5;
+      }
+    </style>
+  </head>
+  <body>
+    <div class="shell">
+      <header>
+        <h1>Pulse Catcher · GamesWorld SDK Demo</h1>
+        <div class="stats">
+          <span>Player: <strong id="playerName">Guest</strong></span>
+          <span>Score: <strong id="scoreVal">0</strong></span>
+          <span>Best: <strong id="bestVal">0</strong></span>
+          <span>Time: <strong id="timeVal">15s</strong></span>
+        </div>
+      </header>
+
+      <div class="canvas-wrap">
+        <canvas id="gameCanvas" width="760" height="428"></canvas>
+        <div id="overlay" class="overlay">
+          <h2 id="overlayTitle">Pulse Catcher</h2>
+          <p id="overlayDesc">Tap or click glowing orbs before time runs out. Demonstrates every GamesWorld SDK method.</p>
+          <div class="btn-row">
+            <button id="playBtn" class="btn-primary" type="button">Start Round</button>
+            <button id="adBtn" class="btn-secondary" type="button">Watch Rewarded Ad (+5s)</button>
+          </div>
+        </div>
+      </div>
+
+      <div class="panel">
+        <div class="card">
+          <h3>Leaderboard (default)</h3>
+          <ol id="leaderboardList" class="lb">
+            <li>No scores yet.</li>
+          </ol>
+        </div>
+        <div class="card">
+          <h3>SDK Event Log</h3>
+          <pre id="sdkLog" class="log">Booting SDK...</pre>
+        </div>
+      </div>
+    </div>
+
+    <!-- Ship games-world-sdk.js alongside index.html or load from the Games World CDN -->
+    <script src="../games-world-sdk.js"></script>
+    <script>
+      (function () {
+        'use strict';
+
+        var canvas = document.getElementById('gameCanvas');
+        var ctx = canvas.getContext('2d');
+        var overlay = document.getElementById('overlay');
+        var overlayTitle = document.getElementById('overlayTitle');
+        var overlayDesc = document.getElementById('overlayDesc');
+        var playBtn = document.getElementById('playBtn');
+        var adBtn = document.getElementById('adBtn');
+        var scoreEl = document.getElementById('scoreVal');
+        var bestEl = document.getElementById('bestVal');
+        var timeEl = document.getElementById('timeVal');
+        var playerEl = document.getElementById('playerName');
+        var lbEl = document.getElementById('leaderboardList');
+        var logEl = document.getElementById('sdkLog');
+
+        var state = {
+          running: false,
+          paused: false,
+          score: 0,
+          best: 0,
+          timeLeft: 15,
+          bonusTime: 0,
+          orb: { x: 380, y: 214, r: 28, color: '#22d3ee' },
+          timerId: null,
+          rafId: null,
+          playerName: 'Guest',
+        };
+
+        function appendLog(msg) {
+          var stamp = new Date().toLocaleTimeString();
+          logEl.textContent = '[' + stamp + '] ' + msg + '\n' + logEl.textContent;
+        }
+
+        function spawnOrb() {
+          var pad = 42;
+          state.orb.r = 22 + Math.floor(Math.random() * 14);
+          state.orb.x = pad + Math.random() * (canvas.width - pad * 2);
+          state.orb.y = pad + Math.random() * (canvas.height - pad * 2);
+          var palette = ['#22d3ee', '#818cf8', '#34d399', '#fbbf24'];
+          state.orb.color = palette[Math.floor(Math.random() * palette.length)];
+        }
+
+        function draw() {
+          ctx.fillStyle = '#0f172a';
+          ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+          // Subtle grid
+          ctx.strokeStyle = 'rgba(148,163,184,0.08)';
+          ctx.lineWidth = 1;
+          for (var gx = 0; gx < canvas.width; gx += 40) {
+            ctx.beginPath();
+            ctx.moveTo(gx, 0);
+            ctx.lineTo(gx, canvas.height);
+            ctx.stroke();
+          }
+          for (var gy = 0; gy < canvas.height; gy += 40) {
+            ctx.beginPath();
+            ctx.moveTo(0, gy);
+            ctx.lineTo(canvas.width, gy);
+            ctx.stroke();
+          }
+
+          if (state.running) {
+            ctx.beginPath();
+            ctx.arc(state.orb.x, state.orb.y, state.orb.r + 8, 0, Math.PI * 2);
+            ctx.fillStyle = state.orb.color + '33';
+            ctx.fill();
+
+            ctx.beginPath();
+            ctx.arc(state.orb.x, state.orb.y, state.orb.r, 0, Math.PI * 2);
+            ctx.fillStyle = state.orb.color;
+            ctx.fill();
+          }
+
+          state.rafId = requestAnimationFrame(draw);
+        }
+
+        function renderLeaderboard(entries) {
+          lbEl.textContent = '';
+          if (!entries || !entries.length) {
+            var empty = document.createElement('li');
+            empty.textContent = 'No scores yet.';
+            lbEl.appendChild(empty);
+            return;
+          }
+          entries.forEach(function (entry) {
+            var li = document.createElement('li');
+            li.textContent = entry.playerName + ' — ' + entry.score;
+            lbEl.appendChild(li);
+          });
+        }
+
+        function refreshLeaderboard() {
+          return GamesWorld.getLeaderboard({ boardName: 'default', limit: 5 }).then(function (res) {
+            renderLeaderboard(res.entries);
+          });
+        }
+
+        function endRound() {
+          state.running = false;
+          clearInterval(state.timerId);
+          state.timerId = null;
+
+          overlayTitle.textContent = 'Round Over · Score ' + state.score;
+          overlayDesc.textContent = 'Submitting score and saving your personal best.';
+          overlay.classList.remove('hidden');
+
+          GamesWorld.gameEnd(state.score);
+          appendLog('gameEnd(' + state.score + ')');
+
+          if (state.score > state.best) {
+            state.best = state.score;
+            bestEl.textContent = String(state.best);
+            GamesWorld.saveData('progress', { bestScore: state.best }).then(function (res) {
+              appendLog('saveData("progress") -> ' + res.source);
+            });
+          }
+
+          GamesWorld.submitScore(state.score, {
+            boardName: 'default',
+            playerName: state.playerName,
+          }).then(function (res) {
+            appendLog('submitScore(' + state.score + ') -> ' + res.source);
+            return refreshLeaderboard();
+          });
+        }
+
+        function startRound() {
+          state.score = 0;
+          state.timeLeft = 15 + state.bonusTime;
+          state.bonusTime = 0;
+          state.running = true;
+          scoreEl.textContent = '0';
+          timeEl.textContent = state.timeLeft + 's';
+          overlay.classList.add('hidden');
+          spawnOrb();
+
+          GamesWorld.gameStart({ mode: 'classic' });
+          appendLog('gameStart()');
+
+          clearInterval(state.timerId);
+          state.timerId = setInterval(function () {
+            if (state.paused || !state.running) return;
+            state.timeLeft -= 1;
+            timeEl.textContent = Math.max(0, state.timeLeft) + 's';
+            if (state.timeLeft <= 0) {
+              endRound();
+            }
+          }, 1000);
+        }
+
+        canvas.addEventListener('pointerdown', function (e) {
+          if (!state.running || state.paused) return;
+          var rect = canvas.getBoundingClientRect();
+          var x = (e.clientX - rect.left) * (canvas.width / rect.width);
+          var y = (e.clientY - rect.top) * (canvas.height / rect.height);
+          var dx = x - state.orb.x;
+          var dy = y - state.orb.y;
+          if (Math.sqrt(dx * dx + dy * dy) <= state.orb.r + 12) {
+            state.score += 10;
+            scoreEl.textContent = String(state.score);
+            spawnOrb();
+          }
+        });
+
+        playBtn.addEventListener('click', startRound);
+
+        adBtn.addEventListener('click', function () {
+          GamesWorld.showAd({ type: 'rewarded' }).then(function (res) {
+            appendLog('showAd(rewarded) -> completed=' + res.completed + ', rewarded=' + res.rewarded);
+            if (res.completed || res.rewarded) {
+              state.bonusTime = 5;
+              overlayDesc.textContent = 'Bonus +5 seconds ready for your next round!';
+            }
+          });
+        });
+
+        GamesWorld.onPause(function () {
+          state.paused = true;
+          appendLog('onPause triggered');
+        });
+        GamesWorld.onResume(function () {
+          state.paused = false;
+          appendLog('onResume triggered');
+        });
+
+        // Boot SDK
+        GamesWorld.init({ debug: false }).then(function (res) {
+          appendLog('init() ok, inIframe=' + res.inIframe);
+          if (res.user && (res.user.displayName || res.user.username)) {
+            state.playerName = res.user.displayName || res.user.username;
+            playerEl.textContent = state.playerName;
+          }
+          return GamesWorld.loadData('progress');
+        }).then(function (saved) {
+          if (saved && typeof saved.bestScore === 'number') {
+            state.best = saved.bestScore;
+            bestEl.textContent = String(state.best);
+            appendLog('loadData("progress") -> bestScore=' + state.best);
+          }
+          return refreshLeaderboard();
+        });
+
+        draw();
+      })();
+    </script>
+  </body>
+</html>

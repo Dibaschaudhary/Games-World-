@@ -1,0 +1,669 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// ============================================================
+// ENUMS
+// Fixed choices that stop typos and keep data clean.
+// ============================================================
+
+enum UserRole {
+  PLAYER
+  DEVELOPER
+  ADMIN
+}
+
+enum AuthProvider {
+  EMAIL
+  GOOGLE
+}
+
+enum AuthTokenType {
+  EMAIL_VERIFY
+  PASSWORD_RESET
+  REFRESH_SESSION
+}
+
+enum GameStatus {
+  DRAFT
+  PENDING
+  APPROVED
+  REJECTED
+  UNPUBLISHED
+}
+
+enum GameOrientation {
+  LANDSCAPE
+  PORTRAIT
+  ANY
+}
+
+enum GameFileKind {
+  ZIP_ARCHIVE
+  INDEX_HTML
+  THUMBNAIL
+  COVER_IMAGE
+  SCREENSHOT
+  GAME_ASSET
+}
+
+enum VoteType {
+  LIKE
+  DISLIKE
+}
+
+enum CommentStatus {
+  VISIBLE
+  HIDDEN
+  DELETED
+}
+
+enum ReportTargetType {
+  GAME
+  COMMENT
+  USER
+}
+
+enum ReportStatus {
+  OPEN
+  REVIEWING
+  RESOLVED
+  DISMISSED
+}
+
+enum AdSlotPlacement {
+  HOMEPAGE_BANNER
+  GAME_TOP_BANNER
+  GAME_SIDEBAR
+  GAME_BOTTOM_BANNER
+  PRE_ROLL
+  REWARDED_INTERSTITIAL
+}
+
+enum RevenueEventType {
+  AD_IMPRESSION
+  AD_CLICK
+  PRE_ROLL_COMPLETE
+  REWARDED_AD_COMPLETE
+  SPONSORSHIP
+}
+
+enum PayoutStatus {
+  PENDING
+  APPROVED
+  PAID
+  REJECTED
+}
+
+enum NotificationType {
+  GAME_APPROVED
+  GAME_REJECTED
+  GAME_UNPUBLISHED
+  NEW_COMMENT
+  NEW_REPORT
+  PAYOUT_APPROVED
+  PAYOUT_PAID
+  PAYOUT_REJECTED
+  SYSTEM_ANNOUNCEMENT
+}
+
+// ============================================================
+// 1. USERS & AUTHENTICATION
+// Shared by Player Portal, Developer Portal, and Admin Panel.
+// ============================================================
+
+model User {
+  id              String       @id @default(cuid())
+  email           String       @unique
+  username        String       @unique
+  displayName     String?      @map("display_name")
+  passwordHash    String?      @map("password_hash")
+  avatarUrl       String?      @map("avatar_url")
+  role            UserRole     @default(PLAYER)
+  authProvider    AuthProvider @default(EMAIL) @map("auth_provider")
+  googleId        String?      @unique @map("google_id")
+  emailVerified   Boolean      @default(false) @map("email_verified")
+  emailVerifiedAt DateTime?    @map("email_verified_at")
+  isBanned        Boolean      @default(false) @map("is_banned")
+  banReason       String?      @map("ban_reason")
+  bannedAt        DateTime?    @map("banned_at")
+  country         String?      @db.VarChar(2)
+  lastLoginAt     DateTime?    @map("last_login_at")
+  createdAt       DateTime     @default(now()) @map("created_at")
+  updatedAt       DateTime     @updatedAt @map("updated_at")
+
+  developerProfile   DeveloperProfile?
+  authTokens         AuthToken[]
+  games              Game[]              @relation("DeveloperGames")
+  reviewedGames      Game[]              @relation("GameReviewer")
+  uploadedVersions   GameVersion[]       @relation("VersionUploader")
+  plays              Play[]
+  ratings            Rating[]
+  comments           Comment[]
+  favorites          Favorite[]
+  reportsFiled       Report[]            @relation("ReportReporter")
+  reportsResolved    Report[]            @relation("ReportResolver")
+  notifications      Notification[]
+  gameSaves          GameSave[]
+  leaderboardEntries LeaderboardEntry[]
+  auditLogs          AuditLog[]          @relation("AuditActor")
+
+  @@index([role])
+  @@index([isBanned])
+  @@index([createdAt])
+  @@map("users")
+}
+
+model AuthToken {
+  id         String        @id @default(cuid())
+  userId     String        @map("user_id")
+  type       AuthTokenType
+  tokenHash  String        @unique @map("token_hash")
+  userAgent  String?       @map("user_agent")
+  ipAddress  String?       @map("ip_address")
+  expiresAt  DateTime      @map("expires_at")
+  revokedAt  DateTime?     @map("revoked_at")
+  createdAt  DateTime      @default(now()) @map("created_at")
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, type])
+  @@index([expiresAt])
+  @@map("auth_tokens")
+}
+
+model DeveloperProfile {
+  id                  String   @id @default(cuid())
+  userId              String   @unique @map("user_id")
+  studioName          String   @map("studio_name")
+  studioSlug          String   @unique @map("studio_slug")
+  bio                 String?  @db.Text
+  websiteUrl          String?  @map("website_url")
+  supportEmail        String?  @map("support_email")
+  twitterUrl          String?  @map("twitter_url")
+  discordUrl          String?  @map("discord_url")
+  revenueSharePercent Int      @default(70) @map("revenue_share_percent")
+  payoutMethod        String?  @map("payout_method")
+  payoutDetails       String?  @map("payout_details") @db.Text
+  isVerified          Boolean  @default(false) @map("is_verified")
+  totalEarningsCents  BigInt   @default(0) @map("total_earnings_cents")
+  totalPaidCents      BigInt   @default(0) @map("total_paid_cents")
+  createdAt           DateTime @default(now()) @map("created_at")
+  updatedAt           DateTime @updatedAt @map("updated_at")
+
+  user          User                     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  revenueEvents RevenueEvent[]
+  payouts       Payout[]
+  dailyEarnings DailyDeveloperEarnings[]
+
+  @@index([studioSlug])
+  @@index([isVerified])
+  @@map("developer_profiles")
+}
+
+// ============================================================
+// 2. CATEGORIES, TAGS & GAMES
+// Core catalog shown on the Player Portal and managed by
+// developers and admins.
+// ============================================================
+
+model Category {
+  id          String   @id @default(cuid())
+  name        String   @unique
+  slug        String   @unique
+  description String?  @db.Text
+  iconName    String?  @map("icon_name")
+  sortOrder   Int      @default(0) @map("sort_order")
+  isActive    Boolean  @default(true) @map("is_active")
+  createdAt   DateTime @default(now()) @map("created_at")
+  updatedAt   DateTime @updatedAt @map("updated_at")
+
+  games Game[]
+
+  @@index([isActive, sortOrder])
+  @@map("categories")
+}
+
+model Tag {
+  id        String   @id @default(cuid())
+  name      String   @unique
+  slug      String   @unique
+  createdAt DateTime @default(now()) @map("created_at")
+
+  games GameTag[]
+
+  @@map("tags")
+}
+
+model Game {
+  id                String          @id @default(cuid())
+  developerId       String          @map("developer_id")
+  categoryId        String          @map("category_id")
+  title             String
+  slug              String          @unique
+  shortDescription  String?         @map("short_description") @db.VarChar(200)
+  description       String          @db.Text
+  controlsText      String?         @map("controls_text") @db.Text
+  thumbnailUrl      String          @map("thumbnail_url")
+  coverImageUrl     String?         @map("cover_image_url")
+  status            GameStatus      @default(DRAFT)
+  rejectionReason   String?         @map("rejection_reason") @db.Text
+  version           String          @default("1.0.0")
+  activeVersionId   String?         @unique @map("active_version_id")
+  gameUrl           String?         @map("game_url")
+  width             Int             @default(1280)
+  height            Int             @default(720)
+  orientation       GameOrientation @default(LANDSCAPE)
+  mobileSupported   Boolean         @default(false) @map("mobile_supported")
+  multiplayer       Boolean         @default(false)
+  isFeatured        Boolean         @default(false) @map("is_featured")
+  featuredOrder     Int             @default(0) @map("featured_order")
+  usesSdk           Boolean         @default(false) @map("uses_sdk")
+  sdkTokenHash      String?         @unique @map("sdk_token_hash")
+  playsCount        Int             @default(0) @map("plays_count")
+  likesCount        Int             @default(0) @map("likes_count")
+  dislikesCount     Int             @default(0) @map("dislikes_count")
+  favoritesCount    Int             @default(0) @map("favorites_count")
+  avgRating         Float           @default(0) @map("avg_rating")
+  avgDurationSec    Int             @default(0) @map("avg_duration_sec")
+  reviewedById      String?         @map("reviewed_by_id")
+  reviewedAt        DateTime?       @map("reviewed_at")
+  publishedAt       DateTime?       @map("published_at")
+  createdAt         DateTime        @default(now()) @map("created_at")
+  updatedAt         DateTime        @updatedAt @map("updated_at")
+
+  developer          User               @relation("DeveloperGames", fields: [developerId], references: [id], onDelete: Restrict)
+  reviewer           User?              @relation("GameReviewer", fields: [reviewedById], references: [id], onDelete: SetNull)
+  category           Category           @relation(fields: [categoryId], references: [id], onDelete: Restrict)
+  activeVersion      GameVersion?       @relation("ActiveGameVersion", fields: [activeVersionId], references: [id], onDelete: SetNull)
+  versions           GameVersion[]      @relation("GameVersions")
+  screenshots        GameScreenshot[]
+  tags               GameTag[]
+  files              GameFile[]
+  plays              Play[]
+  ratings            Rating[]
+  comments           Comment[]
+  favorites          Favorite[]
+  revenueEvents      RevenueEvent[]
+  gameSaves          GameSave[]
+  leaderboardEntries LeaderboardEntry[]
+  dailyStats         DailyGameStats[]
+
+  @@index([status, isFeatured, featuredOrder])
+  @@index([status, playsCount])
+  @@index([status, publishedAt])
+  @@index([categoryId, status])
+  @@index([developerId, status])
+  @@index([mobileSupported, multiplayer, status])
+  @@map("games")
+}
+
+model GameTag {
+  gameId    String   @map("game_id")
+  tagId     String   @map("tag_id")
+  createdAt DateTime @default(now()) @map("created_at")
+
+  game Game @relation(fields: [gameId], references: [id], onDelete: Cascade)
+  tag  Tag  @relation(fields: [tagId], references: [id], onDelete: Cascade)
+
+  @@id([gameId, tagId])
+  @@index([tagId])
+  @@map("game_tags")
+}
+
+model GameScreenshot {
+  id         String   @id @default(cuid())
+  gameId     String   @map("game_id")
+  imageUrl   String   @map("image_url")
+  storageKey String   @map("storage_key")
+  caption    String?
+  sortOrder  Int      @default(0) @map("sort_order")
+  createdAt  DateTime @default(now()) @map("created_at")
+
+  game Game @relation(fields: [gameId], references: [id], onDelete: Cascade)
+
+  @@index([gameId, sortOrder])
+  @@map("game_screenshots")
+}
+
+model GameVersion {
+  id            String   @id @default(cuid())
+  gameId        String   @map("game_id")
+  versionNumber String   @map("version_number")
+  storagePrefix String   @map("storage_prefix")
+  entryUrl      String   @map("entry_url")
+  zipSizeBytes  Int      @map("zip_size_bytes")
+  fileCount     Int      @map("file_count")
+  changelog     String?  @db.Text
+  checksum      String?
+  uploadedById  String   @map("uploaded_by_id")
+  createdAt     DateTime @default(now()) @map("created_at")
+
+  game         Game       @relation("GameVersions", fields: [gameId], references: [id], onDelete: Cascade)
+  activeOfGame Game?      @relation("ActiveGameVersion")
+  uploadedBy   User       @relation("VersionUploader", fields: [uploadedById], references: [id], onDelete: Restrict)
+  files        GameFile[]
+
+  @@unique([gameId, versionNumber])
+  @@index([gameId, createdAt])
+  @@map("game_versions")
+}
+
+model GameFile {
+  id         String       @id @default(cuid())
+  gameId     String       @map("game_id")
+  versionId  String?      @map("version_id")
+  kind       GameFileKind @default(GAME_ASSET)
+  path       String
+  storageKey String       @unique @map("storage_key")
+  publicUrl  String       @map("public_url")
+  mimeType   String       @map("mime_type")
+  sizeBytes  Int          @map("size_bytes")
+  sha256     String?
+  createdAt  DateTime     @default(now()) @map("created_at")
+
+  game    Game         @relation(fields: [gameId], references: [id], onDelete: Cascade)
+  version GameVersion? @relation(fields: [versionId], references: [id], onDelete: Cascade)
+
+  @@index([gameId, kind])
+  @@index([versionId])
+  @@map("game_files")
+}
+
+// ============================================================
+// 3. PLAYER ACTIVITY, ENGAGEMENT & SDK DATA
+// Tracks plays, likes, comments, favorites, cloud saves,
+// and high-score leaderboards.
+// ============================================================
+
+model Play {
+  id           String    @id @default(cuid())
+  gameId       String    @map("game_id")
+  userId       String?   @map("user_id")
+  sessionId    String    @map("session_id")
+  durationSec  Int       @default(0) @map("duration_sec")
+  country      String?   @db.VarChar(2)
+  deviceType   String?   @map("device_type")
+  referrer     String?
+  startedAt    DateTime  @default(now()) @map("started_at")
+  endedAt      DateTime? @map("ended_at")
+
+  game Game  @relation(fields: [gameId], references: [id], onDelete: Cascade)
+  user User? @relation(fields: [userId], references: [id], onDelete: SetNull)
+
+  @@index([gameId, startedAt])
+  @@index([userId, startedAt])
+  @@index([sessionId])
+  @@index([country, startedAt])
+  @@map("plays")
+}
+
+model Rating {
+  id        String   @id @default(cuid())
+  gameId    String   @map("game_id")
+  userId    String   @map("user_id")
+  vote      VoteType
+  stars     Int?
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  game Game @relation(fields: [gameId], references: [id], onDelete: Cascade)
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([gameId, userId])
+  @@index([gameId, vote])
+  @@map("ratings")
+}
+
+model Comment {
+  id        String        @id @default(cuid())
+  gameId    String        @map("game_id")
+  userId    String        @map("user_id")
+  parentId  String?       @map("parent_id")
+  content   String        @db.Text
+  status    CommentStatus @default(VISIBLE)
+  createdAt DateTime      @default(now()) @map("created_at")
+  updatedAt DateTime      @updatedAt @map("updated_at")
+
+  game    Game      @relation(fields: [gameId], references: [id], onDelete: Cascade)
+  user    User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  parent  Comment?  @relation("CommentReplies", fields: [parentId], references: [id], onDelete: Cascade)
+  replies Comment[] @relation("CommentReplies")
+
+  @@index([gameId, status, createdAt])
+  @@index([userId])
+  @@index([parentId])
+  @@map("comments")
+}
+
+model Favorite {
+  id        String   @id @default(cuid())
+  gameId    String   @map("game_id")
+  userId    String   @map("user_id")
+  createdAt DateTime @default(now()) @map("created_at")
+
+  game Game @relation(fields: [gameId], references: [id], onDelete: Cascade)
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([gameId, userId])
+  @@index([userId, createdAt])
+  @@map("favorites")
+}
+
+model GameSave {
+  id        String   @id @default(cuid())
+  gameId    String   @map("game_id")
+  userId    String   @map("user_id")
+  saveKey   String   @default("default") @map("save_key")
+  data      Json
+  updatedAt DateTime @updatedAt @map("updated_at")
+  createdAt DateTime @default(now()) @map("created_at")
+
+  game Game @relation(fields: [gameId], references: [id], onDelete: Cascade)
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([gameId, userId, saveKey])
+  @@index([userId])
+  @@map("game_saves")
+}
+
+model LeaderboardEntry {
+  id          String   @id @default(cuid())
+  gameId      String   @map("game_id")
+  userId      String?  @map("user_id")
+  playerName  String   @map("player_name")
+  boardName   String   @default("default") @map("board_name")
+  score       Int
+  metadata    Json?
+  submittedAt DateTime @default(now()) @map("submitted_at")
+
+  game Game  @relation(fields: [gameId], references: [id], onDelete: Cascade)
+  user User? @relation(fields: [userId], references: [id], onDelete: SetNull)
+
+  @@index([gameId, boardName, score(sort: Desc)])
+  @@index([userId])
+  @@map("leaderboard_entries")
+}
+
+// ============================================================
+// 4. ADS, REVENUE SHARE & PAYOUTS
+// Powers AdSense/AdinPlay slots, 70/30 earnings split,
+// and developer payout requests.
+// ============================================================
+
+model AdSlot {
+  id          String          @id @default(cuid())
+  name        String          @unique
+  placement   AdSlotPlacement
+  provider    String
+  adUnitCode  String          @map("ad_unit_code") @db.Text
+  width       Int?
+  height      Int?
+  isEnabled   Boolean         @default(true) @map("is_enabled")
+  cpmCents    Int             @default(0) @map("cpm_cents")
+  createdAt   DateTime        @default(now()) @map("created_at")
+  updatedAt   DateTime        @updatedAt @map("updated_at")
+
+  revenueEvents RevenueEvent[]
+
+  @@index([placement, isEnabled])
+  @@map("ad_slots")
+}
+
+model RevenueEvent {
+  id                  String           @id @default(cuid())
+  gameId              String           @map("game_id")
+  developerProfileId  String           @map("developer_profile_id")
+  adSlotId            String?          @map("ad_slot_id")
+  eventType           RevenueEventType @map("event_type")
+  grossAmountCents    Int              @map("gross_amount_cents")
+  developerShareCents Int              @map("developer_share_cents")
+  platformShareCents  Int              @map("platform_share_cents")
+  sharePercentApplied Int              @map("share_percent_applied")
+  currency            String           @default("USD") @db.VarChar(3)
+  country             String?          @db.VarChar(2)
+  sessionId           String?          @map("session_id")
+  occurredAt          DateTime         @default(now()) @map("occurred_at")
+
+  game             Game             @relation(fields: [gameId], references: [id], onDelete: Restrict)
+  developerProfile DeveloperProfile @relation(fields: [developerProfileId], references: [id], onDelete: Restrict)
+  adSlot           AdSlot?          @relation(fields: [adSlotId], references: [id], onDelete: SetNull)
+
+  @@index([developerProfileId, occurredAt])
+  @@index([gameId, occurredAt])
+  @@index([eventType, occurredAt])
+  @@map("revenue_events")
+}
+
+model Payout {
+  id                 String       @id @default(cuid())
+  developerProfileId String       @map("developer_profile_id")
+  amountCents        Int          @map("amount_cents")
+  currency           String       @default("USD") @db.VarChar(3)
+  status             PayoutStatus @default(PENDING)
+  method             String
+  destinationSummary String       @map("destination_summary")
+  transactionRef     String?      @map("transaction_ref")
+  rejectionReason    String?      @map("rejection_reason") @db.Text
+  requestedAt        DateTime     @default(now()) @map("requested_at")
+  processedAt        DateTime?    @map("processed_at")
+
+  developerProfile DeveloperProfile @relation(fields: [developerProfileId], references: [id], onDelete: Restrict)
+
+  @@index([developerProfileId, status])
+  @@index([status, requestedAt])
+  @@map("payouts")
+}
+
+model DailyGameStats {
+  id               String   @id @default(cuid())
+  gameId           String   @map("game_id")
+  date             DateTime @db.Date
+  plays            Int      @default(0)
+  uniquePlayers    Int      @default(0) @map("unique_players")
+  totalDurationSec Int      @default(0) @map("total_duration_sec")
+  impressions      Int      @default(0)
+  revenueCents     BigInt   @default(0) @map("revenue_cents")
+  createdAt        DateTime @default(now()) @map("created_at")
+  updatedAt        DateTime @updatedAt @map("updated_at")
+
+  game Game @relation(fields: [gameId], references: [id], onDelete: Cascade)
+
+  @@unique([gameId, date])
+  @@index([date])
+  @@map("daily_game_stats")
+}
+
+model DailyDeveloperEarnings {
+  id                  String   @id @default(cuid())
+  developerProfileId  String   @map("developer_profile_id")
+  date                DateTime @db.Date
+  grossCents          BigInt   @default(0) @map("gross_cents")
+  developerShareCents BigInt   @default(0) @map("developer_share_cents")
+  platformShareCents  BigInt   @default(0) @map("platform_share_cents")
+  createdAt           DateTime @default(now()) @map("created_at")
+  updatedAt           DateTime @updatedAt @map("updated_at")
+
+  developerProfile DeveloperProfile @relation(fields: [developerProfileId], references: [id], onDelete: Cascade)
+
+  @@unique([developerProfileId, date])
+  @@index([date])
+  @@map("daily_developer_earnings")
+}
+
+// ============================================================
+// 5. MODERATION, NOTIFICATIONS, SETTINGS & AUDIT LOGS
+// Keeps the platform safe and informs developers & admins.
+// ============================================================
+
+model Report {
+  id             String           @id @default(cuid())
+  reporterId     String?          @map("reporter_id")
+  targetType     ReportTargetType @map("target_type")
+  targetId       String           @map("target_id")
+  reason         String
+  details        String?          @db.Text
+  status         ReportStatus     @default(OPEN)
+  resolutionNote String?          @map("resolution_note") @db.Text
+  resolvedById   String?          @map("resolved_by_id")
+  resolvedAt     DateTime?        @map("resolved_at")
+  createdAt      DateTime         @default(now()) @map("created_at")
+  updatedAt      DateTime         @updatedAt @map("updated_at")
+
+  reporter   User? @relation("ReportReporter", fields: [reporterId], references: [id], onDelete: SetNull)
+  resolvedBy User? @relation("ReportResolver", fields: [resolvedById], references: [id], onDelete: SetNull)
+
+  @@index([status, createdAt])
+  @@index([targetType, targetId])
+  @@map("reports")
+}
+
+model Notification {
+  id        String           @id @default(cuid())
+  userId    String           @map("user_id")
+  type      NotificationType
+  title     String
+  message   String           @db.Text
+  linkUrl   String?          @map("link_url")
+  metadata  Json?
+  isRead    Boolean          @default(false) @map("is_read")
+  readAt    DateTime?        @map("read_at")
+  createdAt DateTime         @default(now()) @map("created_at")
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, isRead, createdAt])
+  @@map("notifications")
+}
+
+model PlatformSetting {
+  key         String   @id
+  value       Json
+  description String?
+  updatedAt   DateTime @updatedAt @map("updated_at")
+
+  @@map("platform_settings")
+}
+
+model AuditLog {
+  id         String   @id @default(cuid())
+  actorId    String?  @map("actor_id")
+  action     String
+  entityType String   @map("entity_type")
+  entityId   String?  @map("entity_id")
+  details    Json?
+  ipAddress  String?  @map("ip_address")
+  createdAt  DateTime @default(now()) @map("created_at")
+
+  actor User? @relation("AuditActor", fields: [actorId], references: [id], onDelete: SetNull)
+
+  @@index([actorId, createdAt])
+  @@index([entityType, entityId])
+  @@index([createdAt])
+  @@map("audit_logs")
+}

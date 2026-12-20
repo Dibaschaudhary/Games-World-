@@ -1,0 +1,165 @@
+# Games World — Full Stack Local & Self-Hosted Docker Compose
+# Quick start:
+#   cp .env.docker.example .env.docker
+#   docker compose --env-file .env.docker up --build -d
+
+name: gamesworld
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: gamesworld-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-gamesworld}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-gamesworld_dev}
+      POSTGRES_DB: ${POSTGRES_DB:-gamesworld}
+    ports:
+      - "5432:5432"
+    volumes:
+      - gamesworld_pg_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-gamesworld} -d ${POSTGRES_DB:-gamesworld}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  minio:
+    image: minio/minio:RELEASE.2025-01-20T14-49-07Z
+    container_name: gamesworld-minio
+    restart: unless-stopped
+    command: server /data --console-address ":9001"
+    environment:
+      MINIO_ROOT_USER: ${S3_ACCESS_KEY_ID:-minioadmin}
+      MINIO_ROOT_PASSWORD: ${S3_SECRET_ACCESS_KEY:-minioadmin}
+    ports:
+      - "9000:9000"
+      - "9001:9001"
+    volumes:
+      - gamesworld_minio_data:/data
+    healthcheck:
+      test: ["CMD", "mc", "ready", "local"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  minio-init:
+    image: minio/mc:RELEASE.2025-01-17T23-25-50Z
+    container_name: gamesworld-minio-init
+    depends_on:
+      minio:
+        condition: service_healthy
+    environment:
+      S3_BUCKET: ${S3_BUCKET:-gamesworld-games}
+      S3_ACCESS_KEY_ID: ${S3_ACCESS_KEY_ID:-minioadmin}
+      S3_SECRET_ACCESS_KEY: ${S3_SECRET_ACCESS_KEY:-minioadmin}
+    entrypoint: >
+      /bin/sh -c "
+      mc alias set local http://minio:9000 \"$S3_ACCESS_KEY_ID\" \"$S3_SECRET_ACCESS_KEY\" &&
+      mc mb --ignore-existing local/\"$S3_BUCKET\" &&
+      mc anonymous set download local/\"$S3_BUCKET\" &&
+      echo 'Games World MinIO bucket ready.'
+      "
+
+  mailpit:
+    image: axllent/mailpit:v1.22
+    container_name: gamesworld-mailpit
+    restart: unless-stopped
+    ports:
+      - "1025:1025"
+      - "8025:8025"
+
+  api:
+    build:
+      context: .
+      dockerfile: infra/docker/server.Dockerfile
+    container_name: gamesworld-api
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+      minio:
+        condition: service_healthy
+      mailpit:
+        condition: service_started
+    environment:
+      NODE_ENV: ${NODE_ENV:-production}
+      PORT: 4000
+      DATABASE_URL: postgresql://${POSTGRES_USER:-gamesworld}:${POSTGRES_PASSWORD:-gamesworld_dev}@postgres:5432/${POSTGRES_DB:-gamesworld}?schema=public
+      GAMESWORLD_PLAYER_URL: ${GAMESWORLD_PLAYER_URL:-http://localhost:3001}
+      GAMESWORLD_DEV_URL: ${GAMESWORLD_DEV_URL:-http://localhost:3002}
+      GAMESWORLD_ADMIN_URL: ${GAMESWORLD_ADMIN_URL:-http://localhost:3003}
+      GAMESWORLD_API_URL: ${GAMESWORLD_API_URL:-http://localhost:4000}
+      GAMESWORLD_CDN_URL: ${GAMESWORLD_CDN_URL:-http://localhost:9000/gamesworld-games}
+      GAMESWORLD_COOKIE_DOMAIN: ${GAMESWORLD_COOKIE_DOMAIN:-}
+      GAMESWORLD_JWT_SECRET: ${GAMESWORLD_JWT_SECRET:?Set GAMESWORLD_JWT_SECRET in .env.docker}
+      GAMESWORLD_JWT_REFRESH_SECRET: ${GAMESWORLD_JWT_REFRESH_SECRET:?Set GAMESWORLD_JWT_REFRESH_SECRET in .env.docker}
+      GAMESWORLD_ENCRYPTION_KEY: ${GAMESWORLD_ENCRYPTION_KEY:?Set GAMESWORLD_ENCRYPTION_KEY in .env.docker}
+      GAMESWORLD_ACCESS_TOKEN_TTL: ${GAMESWORLD_ACCESS_TOKEN_TTL:-15m}
+      GAMESWORLD_REFRESH_TOKEN_DAYS: ${GAMESWORLD_REFRESH_TOKEN_DAYS:-30}
+      GOOGLE_CLIENT_ID: ${GOOGLE_CLIENT_ID:-}
+      S3_ENDPOINT: ${S3_ENDPOINT:-http://minio:9000}
+      S3_REGION: ${S3_REGION:-us-east-1}
+      S3_BUCKET: ${S3_BUCKET:-gamesworld-games}
+      S3_ACCESS_KEY_ID: ${S3_ACCESS_KEY_ID:-minioadmin}
+      S3_SECRET_ACCESS_KEY: ${S3_SECRET_ACCESS_KEY:-minioadmin}
+      S3_FORCE_PATH_STYLE: ${S3_FORCE_PATH_STYLE:-true}
+      SMTP_HOST: ${SMTP_HOST:-mailpit}
+      SMTP_PORT: ${SMTP_PORT:-1025}
+      SMTP_SECURE: ${SMTP_SECURE:-false}
+      SMTP_USER: ${SMTP_USER:-}
+      SMTP_PASS: ${SMTP_PASS:-}
+      EMAIL_FROM: ${EMAIL_FROM:-Games World <noreply@gamesworld.local>}
+      DEFAULT_REVENUE_SHARE_PERCENT: ${DEFAULT_REVENUE_SHARE_PERCENT:-70}
+      MIN_PAYOUT_CENTS: ${MIN_PAYOUT_CENTS:-5000}
+      ENABLE_CRON: ${ENABLE_CRON:-true}
+    ports:
+      - "4000:4000"
+
+  player-portal:
+    build:
+      context: .
+      dockerfile: infra/docker/portal.Dockerfile
+      args:
+        APP_DIR: apps/player-portal
+        VITE_API_URL: ""
+        VITE_GAMES_CDN_ORIGIN: ${GAMESWORLD_CDN_ORIGIN:-http://localhost:9000}
+    container_name: gamesworld-player-portal
+    restart: unless-stopped
+    depends_on:
+      - api
+    ports:
+      - "3001:80"
+
+  developer-portal:
+    build:
+      context: .
+      dockerfile: infra/docker/portal.Dockerfile
+      args:
+        APP_DIR: apps/developer-portal
+        VITE_API_URL: ""
+    container_name: gamesworld-developer-portal
+    restart: unless-stopped
+    depends_on:
+      - api
+    ports:
+      - "3002:80"
+
+  admin-panel:
+    build:
+      context: .
+      dockerfile: infra/docker/portal.Dockerfile
+      args:
+        APP_DIR: apps/admin-panel
+        VITE_API_URL: ""
+        VITE_PLAYER_PORTAL_URL: ${GAMESWORLD_PLAYER_URL:-http://localhost:3001}
+    container_name: gamesworld-admin-panel
+    restart: unless-stopped
+    depends_on:
+      - api
+    ports:
+      - "3003:80"
+
+volumes:
+  gamesworld_pg_data:
+  gamesworld_minio_data:

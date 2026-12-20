@@ -1,0 +1,6 @@
+User-agent: *
+Allow: /
+Disallow: /profile
+Disallow: /auth
+
+Sitemap: https://api.mysite.com/api/games/sitemap.xml
